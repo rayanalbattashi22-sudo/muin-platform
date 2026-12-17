@@ -1,0 +1,2231 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>منصة مُعين التعليمية المتكاملة</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <style>
+    body {
+      font-family: 'Cairo', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; }
+      .print-area { box-shadow: none !important; border: 2px solid #0f172a !important; margin: 0 !important; width: 100% !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <div id="app"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="fixed bottom-4 left-4 z-50 space-y-2 pointer-events-none"></div>
+
+  <script>
+    /***************************************************************************
+     * 1. الثوابت والمواد الدراسية (المنهج العُماني)
+     ***************************************************************************/
+    const STORAGE_KEY = 'muin_edu_platform_v5_complete';
+
+    const SUBJECTS = [
+      { id: 'math', name: 'الرياضيات', icon: 'fa-square-root-variable', color: 'blue' },
+      { id: 'physics', name: 'الفيزياء', icon: 'fa-atom', color: 'indigo' },
+      { id: 'chemistry', name: 'الكيمياء', icon: 'fa-flask', color: 'emerald' },
+      { id: 'biology', name: 'الأحياء', icon: 'fa-dna', color: 'teal' },
+      { id: 'arabic', name: 'اللغة العربية', icon: 'fa-book-open', color: 'amber' },
+      { id: 'english', name: 'اللغة الإنجليزية', icon: 'fa-language', color: 'sky' },
+      { id: 'islamic', name: 'التربية الإسلامية', icon: 'fa-mosque', color: 'green' },
+      { id: 'social', name: 'الدراسات الاجتماعية', icon: 'fa-earth-asia', color: 'orange' },
+    ];
+
+    var db = window.__MUIN_DB__ || null;
+
+    var ui = {
+      authMode: 'login',
+      registerRole: 'student',
+      activeTab: 'overview',
+      selectedChatSubject: null,
+      selectedTaskFilter: 'all',
+      selectedBookFilter: 'all',
+      selectedReportStudentId: null,
+      directorySearch: '',
+      directoryFilterRole: 'all',
+      mobileSidebarOpen: false,
+      draftChatImage: '',
+      draftTaskImage: '',
+      draftSubmissionImage: '',
+      taskTypeDraft: 'essay',
+    };
+
+    /***************************************************************************
+     * 2. دوال مساعدة عامة
+     ***************************************************************************/
+    function uid(prefix) {
+      return prefix + '_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function getSubjectById(id) {
+      return SUBJECTS.find((s) => s.id === id) || { id, name: 'مادة دراسية', icon: 'fa-book', color: 'slate' };
+    }
+
+    function getRoleLabel(role) {
+      if (role === 'teacher') return 'معلم';
+      if (role === 'student') return 'طالب';
+      if (role === 'principal') return 'مدير المدرسة';
+      return 'مستخدم';
+    }
+
+    function formatDateTime(ts) {
+      if (!ts) return '';
+      try {
+        return new Date(ts).toLocaleString('ar-OM', {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function showToast(message, type = 'success') {
+      const root = document.getElementById('toast-root');
+      if (!root) return;
+      const el = document.createElement('div');
+      const bg =
+        type === 'error'
+          ? 'bg-rose-600'
+          : type === 'warning'
+          ? 'bg-amber-600'
+          : 'bg-emerald-600';
+      el.className =
+        'pointer-events-auto text-white px-4 py-3 rounded-xl shadow-lg text-sm font-bold flex items-center gap-2 transition-all ' +
+        bg;
+      el.innerHTML = '<i class="fa-solid fa-circle-info"></i><span>' + escapeHtml(message) + '</span>';
+      root.appendChild(el);
+      setTimeout(() => {
+        el.remove();
+      }, 3200);
+    }
+
+    function openModal(title, bodyHtml) {
+      const root = document.getElementById('modal-root');
+      if (!root) return;
+      root.innerHTML =
+        '<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4" onclick="if(event.target===this) closeModal()">' +
+        '<div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[90vh] overflow-y-auto">' +
+        '<div class="flex items-center justify-between px-5 py-4 border-b border-slate-200 sticky top-0 bg-white">' +
+        '<h3 class="text-base font-extrabold text-slate-900">' +
+        escapeHtml(title) +
+        '</h3>' +
+        '<button type="button" onclick="closeModal()" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 flex items-center justify-center">' +
+        '<i class="fa-solid fa-xmark"></i>' +
+        '</button>' +
+        '</div>' +
+        '<div class="p-5">' +
+        bodyHtml +
+        '</div>' +
+        '</div>' +
+        '</div>';
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modal-root');
+      if (root) root.innerHTML = '';
+    }
+
+    function renderAttachedImage(url, compact = false) {
+      if (!url) return '';
+      const cls = compact ? 'max-h-48 mt-2' : 'max-h-72 mt-3';
+      return (
+        '<img src="' +
+        escapeHtml(url) +
+        '" alt="صورة مرفقة" class="rounded-xl border border-slate-200 object-cover max-w-full ' +
+        cls +
+        '" onerror="this.style.display=\'none\'" />'
+      );
+    }
+
+    function handleImageFileUpload(input, draftKey, previewId, urlInputId) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        ui[draftKey] = ev.target.result || '';
+        const preview = document.getElementById(previewId);
+        if (preview) {
+          preview.innerHTML = ui[draftKey]
+            ? '<div class="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">' +
+              '<img src="' +
+              ui[draftKey] +
+              '" class="h-12 w-12 object-cover rounded-lg" />' +
+              '<span class="text-xs font-bold text-slate-600 flex-1">تم إرفاق صورة جاهزة للإرسال</span>' +
+              '<button type="button" onclick="clearDraftImage(\'' +
+              draftKey +
+              '\', \'' +
+              previewId +
+              '\')" class="text-rose-600 text-xs font-bold px-2">حذف</button>' +
+              '</div>'
+            : '';
+        }
+        const urlInput = document.getElementById(urlInputId);
+        if (urlInput) urlInput.value = '';
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearDraftImage(draftKey, previewId) {
+      ui[draftKey] = '';
+      const preview = document.getElementById(previewId);
+      if (preview) preview.innerHTML = '';
+    }
+
+    function resolveDraftImage(draftKey, urlInputId) {
+      if (ui[draftKey]) return ui[draftKey];
+      const input = document.getElementById(urlInputId);
+      return input ? input.value.trim() : '';
+    }
+
+    /***************************************************************************
+     * 3. قاعدة البيانات الأولية والحفظ الآمن
+     ***************************************************************************/
+    function createSeedData() {
+      const now = Date.now();
+      return {
+        currentUserId: null,
+        schools: [
+          {
+            code: 'OM-101',
+            name: 'مدرسة الموالح النموذجية',
+            createdAt: now - 86400000 * 30,
+          },
+        ],
+        users: [
+          {
+            id: 'u_principal_1',
+            role: 'principal',
+            displayName: 'أ. خالد بن سالم الحارثي',
+            email: 'principal@om101.edu',
+            password: '123',
+            schoolCode: 'OM-101',
+            schoolName: 'مدرسة الموالح النموذجية',
+            createdAt: now - 86400000 * 29,
+          },
+          {
+            id: 'u_teacher_1',
+            role: 'teacher',
+            displayName: 'أ. سارة بنت محمد البلوشية',
+            email: 'teacher@om101.edu',
+            password: '123',
+            schoolCode: 'OM-101',
+            subjectId: 'chemistry',
+            createdAt: now - 86400000 * 28,
+          },
+          {
+            id: 'u_teacher_2',
+            role: 'teacher',
+            displayName: 'أ. عمر بن عبدالله الزدجالي',
+            email: 'math@om101.edu',
+            password: '123',
+            schoolCode: 'OM-101',
+            subjectId: 'math',
+            createdAt: now - 86400000 * 27,
+          },
+          {
+            id: 'u_student_1',
+            role: 'student',
+            displayName: 'أحمد بن ناصر المعمري',
+            email: 'student@om101.edu',
+            password: '123',
+            schoolCode: 'OM-101',
+            gradeLevel: 'الصف العاشر',
+            points: 35,
+            subjects: ['math', 'physics', 'chemistry', 'arabic', 'english', 'islamic'],
+            createdAt: now - 86400000 * 25,
+          },
+          {
+            id: 'u_student_2',
+            role: 'student',
+            displayName: 'مريم بنت سعيد العامرية',
+            email: 'mariam@om101.edu',
+            password: '123',
+            schoolCode: 'OM-101',
+            gradeLevel: 'الصف العاشر',
+            points: 50,
+            subjects: ['math', 'physics', 'chemistry', 'biology', 'arabic', 'english'],
+            createdAt: now - 86400000 * 24,
+          },
+        ],
+        tasks: [
+          {
+            id: 'task_1',
+            schoolCode: 'OM-101',
+            subjectId: 'chemistry',
+            teacherId: 'u_teacher_1',
+            type: 'essay',
+            title: 'حل ورقة عمل الروابط الكيميائية',
+            description: 'يرجى حل الأسئلة من 1 إلى 5 في الكتاب المدرسي صفحة 42، وتوضيح نوع الرابطة في كل مركب.',
+            imageUrl: '',
+            dueDate: '2026-12-24',
+            maxScore: 20,
+            pointsReward: 15,
+            createdAt: now - 86400000 * 3,
+          },
+          {
+            id: 'task_2',
+            schoolCode: 'OM-101',
+            subjectId: 'chemistry',
+            teacherId: 'u_teacher_1',
+            type: 'mcq',
+            title: 'اختبار سريع: العدد الذري والروابط',
+            description: 'اختر الإجابة الصحيحة من بين الخيارات المتاحة.',
+            questionText: 'ما نوع الرابطة الكيميائية التي تنشأ عند انتقال إلكترون من فلز إلى لافلز؟',
+            options: ['رابطة تساهمية', 'رابطة أيونية', 'رابطة فلزية', 'رابطة هيدروجينية'],
+            correctOptionIndex: 1,
+            imageUrl: '',
+            dueDate: '2026-12-28',
+            maxScore: 10,
+            pointsReward: 10,
+            createdAt: now - 86400000 * 1,
+          },
+          {
+            id: 'task_3',
+            schoolCode: 'OM-101',
+            subjectId: 'math',
+            teacherId: 'u_teacher_2',
+            type: 'essay',
+            title: 'تمارين الدوال التربيعية',
+            description: 'حل التمارين (أ، ب، ج) مع رسم المنحنى التقريبي لكل دالة.',
+            imageUrl: '',
+            dueDate: '2026-12-26',
+            maxScore: 20,
+            pointsReward: 15,
+            createdAt: now - 86400000 * 2,
+          },
+        ],
+        submissions: [
+          {
+            id: 'sub_1',
+            schoolCode: 'OM-101',
+            taskId: 'task_1',
+            studentId: 'u_student_1',
+            answerText: 'تم حل جميع الأسئلة وتوضيح الروابط الأيونية والتساهمية.',
+            imageUrl: '',
+            selectedOptionIndex: null,
+            status: 'approved',
+            score: 18,
+            teacherNote: 'عمل رائع ومرتب يا أحمد.',
+            pointsAwarded: true,
+            submittedAt: now - 3600000 * 6,
+          },
+        ],
+        grades: [
+          {
+            id: 'grd_1',
+            schoolCode: 'OM-101',
+            studentId: 'u_student_1',
+            subjectId: 'chemistry',
+            teacherId: 'u_teacher_1',
+            score: 92,
+            maxScore: 100,
+            note: 'متميز في المختبر والتطبيق العملي.',
+            updatedAt: now - 86400000 * 2,
+          },
+          {
+            id: 'grd_2',
+            schoolCode: 'OM-101',
+            studentId: 'u_student_1',
+            subjectId: 'math',
+            teacherId: 'u_teacher_2',
+            score: 88,
+            maxScore: 100,
+            note: 'مستوى جيد جداً في الدوال.',
+            updatedAt: now - 86400000 * 1,
+          },
+          {
+            id: 'grd_3',
+            schoolCode: 'OM-101',
+            studentId: 'u_student_2',
+            subjectId: 'chemistry',
+            teacherId: 'u_teacher_1',
+            score: 96,
+            maxScore: 100,
+            note: 'إجابات دقيقة ومشاركة فعالة.',
+            updatedAt: now - 86400000 * 1,
+          },
+        ],
+        books: [
+          {
+            id: 'bk_1',
+            schoolCode: 'OM-101',
+            subjectId: 'chemistry',
+            title: 'كتاب الكيمياء - الصف العاشر (الفصل الأول)',
+            author: 'وزارة التربية والتعليم - سلطنة عُمان',
+            url: 'https://home.moe.gov.om/',
+            description: 'الكتاب المدرسي الرسمي المعتمد ويشمل وحدات الجدول الدوري والروابط الكيميائية.',
+            addedBy: 'u_teacher_1',
+            createdAt: now - 86400000 * 12,
+          },
+          {
+            id: 'bk_2',
+            schoolCode: 'OM-101',
+            subjectId: 'math',
+            title: 'كتاب الرياضيات - الصف العاشر (الفصل الأول)',
+            author: 'وزارة التربية والتعليم - سلطنة عُمان',
+            url: 'https://home.moe.gov.om/',
+            description: 'يتضمن الدوال التربيعية والمعادلات والهندسة التحليلية مع تمارين محلولة.',
+            addedBy: 'u_teacher_2',
+            createdAt: now - 86400000 * 11,
+          },
+          {
+            id: 'bk_3',
+            schoolCode: 'OM-101',
+            subjectId: 'physics',
+            title: 'كتاب الفيزياء - الصف العاشر (الفصل الأول)',
+            author: 'وزارة التربية والتعليم - سلطنة عُمان',
+            url: 'https://home.moe.gov.om/',
+            description: 'شرح القوى والحركة والطاقة مع تجارب عملية مبسطة.',
+            addedBy: 'u_principal_1',
+            createdAt: now - 86400000 * 10,
+          },
+          {
+            id: 'bk_4',
+            schoolCode: 'OM-101',
+            subjectId: 'arabic',
+            title: 'كتاب اللغة العربية - لغتي الجميلة',
+            author: 'وزارة التربية والتعليم - سلطنة عُمان',
+            url: 'https://home.moe.gov.om/',
+            description: 'النصوص الأدبية والقواعد النحوية ومهارات التعبير والكتابة.',
+            addedBy: 'u_principal_1',
+            createdAt: now - 86400000 * 9,
+          },
+        ],
+        pointLogs: [
+          {
+            id: 'pl_1',
+            schoolCode: 'OM-101',
+            studentId: 'u_student_1',
+            actorId: 'system',
+            actorName: 'النظام التلقائي',
+            actorRole: 'system',
+            delta: 15,
+            reason: 'اعتماد مهمة: حل ورقة عمل الروابط الكيميائية',
+            createdAt: now - 3600000 * 5,
+          },
+          {
+            id: 'pl_2',
+            schoolCode: 'OM-101',
+            studentId: 'u_student_1',
+            actorId: 'u_teacher_1',
+            actorName: 'أ. سارة بنت محمد البلوشية',
+            actorRole: 'teacher',
+            delta: 20,
+            reason: 'مشاركة متميزة في درس الكيمياء',
+            createdAt: now - 3600000 * 12,
+          },
+          {
+            id: 'pl_3',
+            schoolCode: 'OM-101',
+            studentId: 'u_student_2',
+            actorId: 'u_principal_1',
+            actorName: 'أ. خالد بن سالم الحارثي',
+            actorRole: 'principal',
+            delta: 50,
+            reason: 'التميز والالتزام في الطابور والأنشطة المدرسية',
+            createdAt: now - 86400000 * 2,
+          },
+        ],
+        messages: [
+          {
+            id: 'msg_1',
+            schoolCode: 'OM-101',
+            subjectId: 'chemistry',
+            senderId: 'u_teacher_1',
+            senderName: 'أ. سارة بنت محمد البلوشية',
+            senderRole: 'teacher',
+            text: 'أهلاً بكم أعزائي الطلاب! لا تنسوا تسليم ورقة عمل الروابط الكيميائية قبل الموعد المحدد.',
+            imageUrl: '',
+            createdAt: now - 3600000 * 8,
+          },
+          {
+            id: 'msg_2',
+            schoolCode: 'OM-101',
+            subjectId: 'chemistry',
+            senderId: 'u_student_1',
+            senderName: 'أحمد بن ناصر المعمري',
+            senderRole: 'student',
+            text: 'شكراً أستاذة، هل يمكن إرفاق صور الحلول في المهمة المقالية؟',
+            imageUrl: '',
+            createdAt: now - 3600000 * 5,
+          },
+          {
+            id: 'msg_3',
+            schoolCode: 'OM-101',
+            subjectId: '__school__',
+            senderId: 'u_principal_1',
+            senderName: 'أ. خالد بن سالم الحارثي',
+            senderRole: 'principal',
+            text: 'مرحباً بكم جميعاً في دردشة مدرسة الموالح النموذجية! نتمنى لكم عاماً دراسياً حافلاً بالتفوق.',
+            imageUrl: '',
+            createdAt: now - 3600000 * 10,
+          },
+        ],
+        announcements: [
+          {
+            id: 'ann_1',
+            schoolCode: 'OM-101',
+            scope: 'school',
+            subjectId: null,
+            authorId: 'u_principal_1',
+            authorName: 'أ. خالد بن سالم الحارثي',
+            title: 'جدول الاختبارات القصيرة للفصل الأول',
+            body: 'تبدأ الاختبارات القصيرة الأسبوع القادم لجميع صفوف العاشر. بالتوفيق لجميع الطلبة.',
+            date: '2026-12-22',
+            createdAt: now - 86400000 * 2,
+          },
+          {
+            id: 'ann_2',
+            schoolCode: 'OM-101',
+            scope: 'subject',
+            subjectId: 'chemistry',
+            authorId: 'u_teacher_1',
+            authorName: 'أ. سارة بنت محمد البلوشية',
+            title: 'حصة مراجعة عملية في المختبر',
+            body: 'غداً إن شاء الله سنطبق تجربة التفاعلات الطاردة والماصة للحرارة في المختبر.',
+            date: '2026-12-18',
+            createdAt: now - 86400000 * 1,
+          },
+        ],
+      };
+    }
+
+    function loadDB() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.schools)) {
+            if (!Array.isArray(parsed.books)) parsed.books = [];
+            if (!Array.isArray(parsed.pointLogs)) parsed.pointLogs = [];
+            if (!Array.isArray(parsed.submissions)) parsed.submissions = [];
+            if (!Array.isArray(parsed.messages)) parsed.messages = [];
+            if (!Array.isArray(parsed.announcements)) parsed.announcements = [];
+            if (!Array.isArray(parsed.grades)) parsed.grades = [];
+            if (!Array.isArray(parsed.tasks)) parsed.tasks = [];
+            return parsed;
+          }
+        }
+      } catch (e) {
+        console.warn('تعذر قراءة التخزين المحلي، سيتم إنشاء بيانات أولية:', e);
+      }
+      const seed = createSeedData();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      } catch (e) {
+        console.warn('تعذر حفظ البيانات الأولية:', e);
+      }
+      return seed;
+    }
+
+    function saveDB() {
+      if (!db) return;
+      window.__MUIN_DB__ = db;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      } catch (e) {
+        console.warn('تعذر حفظ البيانات:', e);
+      }
+    }
+
+    function getCurrentUser() {
+      if (!db || !db.currentUserId) return null;
+      return db.users.find((u) => u.id === db.currentUserId) || null;
+    }
+
+    function getUserById(id) {
+      if (!db) return null;
+      return db.users.find((u) => u.id === id) || null;
+    }
+
+    function getSchoolName(code) {
+      if (!db) return code || 'مدرسة';
+      const s = db.schools.find((sc) => sc.code === code);
+      return s ? s.name : 'مدرسة (' + code + ')';
+    }
+
+    /***************************************************************************
+     * 4. نظام الحسابات وتسجيل الدخول وتعديل الاسم الظاهر
+     ***************************************************************************/
+    function quickLogin(email) {
+      const user = db.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+      if (!user) return;
+      db.currentUserId = user.id;
+      ui.activeTab = 'overview';
+      ui.selectedChatSubject = user.role === 'student' ? (user.subjects?.[0] || 'chemistry') : user.subjectId || null;
+      saveDB();
+      showToast('مرحباً بك، ' + user.displayName);
+      render();
+    }
+
+    function handleLogin(e) {
+      e.preventDefault();
+      const email = (document.getElementById('login-email')?.value || '').trim().toLowerCase();
+      const password = document.getElementById('login-password')?.value || '';
+      const user = db.users.find((u) => u.email.toLowerCase() === email && u.password === password);
+      if (!user) {
+        showToast('البريد الإلكتروني أو كلمة المرور غير صحيحة', 'error');
+        return;
+      }
+      db.currentUserId = user.id;
+      ui.activeTab = 'overview';
+      ui.selectedChatSubject = user.role === 'student' ? (user.subjects?.[0] || 'chemistry') : user.subjectId || null;
+      saveDB();
+      showToast('تم تسجيل الدخول بنجاح!');
+      render();
+    }
+
+    function handleRegister(e) {
+      e.preventDefault();
+      const role = ui.registerRole;
+      const displayName = (document.getElementById('reg-name')?.value || '').trim();
+      const email = (document.getElementById('reg-email')?.value || '').trim().toLowerCase();
+      const password = document.getElementById('reg-password')?.value || '';
+      const schoolCode = (document.getElementById('reg-school-code')?.value || '').trim().toUpperCase();
+
+      if (!displayName || !email || !password || !schoolCode) {
+        showToast('يرجى تعبئة جميع الحقول المطلوبة', 'error');
+        return;
+      }
+      if (db.users.some((u) => u.email.toLowerCase() === email)) {
+        showToast('هذا البريد الإلكتروني مسجل مسبقاً', 'error');
+        return;
+      }
+
+      const newUser = {
+        id: uid('u'),
+        role,
+        displayName,
+        email,
+        password,
+        schoolCode,
+        createdAt: Date.now(),
+      };
+
+      if (role === 'principal') {
+        const schoolName = (document.getElementById('reg-school-name')?.value || '').trim() || 'مدرسة ' + schoolCode;
+        newUser.schoolName = schoolName;
+        if (!db.schools.some((s) => s.code === schoolCode)) {
+          db.schools.push({ code: schoolCode, name: schoolName, createdAt: Date.now() });
+        }
+      } else if (role === 'teacher') {
+        const subjectId = document.getElementById('reg-subject')?.value || 'math';
+        newUser.subjectId = subjectId;
+      } else {
+        const checked = Array.from(document.querySelectorAll('input[name="reg-subjects"]:checked')).map((el) => el.value);
+        newUser.gradeLevel = (document.getElementById('reg-grade')?.value || 'الصف العاشر').trim();
+        newUser.subjects = checked.length ? checked : ['math', 'chemistry', 'arabic'];
+        newUser.points = 0;
+      }
+
+      if (!db.schools.some((s) => s.code === schoolCode)) {
+        db.schools.push({ code: schoolCode, name: 'مدرسة ' + schoolCode, createdAt: Date.now() });
+      }
+
+      db.users.push(newUser);
+      db.currentUserId = newUser.id;
+      ui.activeTab = 'overview';
+      ui.selectedChatSubject = role === 'student' ? newUser.subjects[0] : newUser.subjectId || null;
+      saveDB();
+      showToast('تم إنشاء الحساب بنجاح!');
+      render();
+    }
+
+    function logout() {
+      db.currentUserId = null;
+      saveDB();
+      render();
+    }
+
+    function openEditProfileModal() {
+      const user = getCurrentUser();
+      if (!user) return;
+      openModal(
+        'تعديل الاسم الظاهر والملف الشخصي',
+        '<form onsubmit="saveProfileName(event)" class="space-y-4">' +
+          '<div>' +
+          '<label class="block text-xs font-bold text-slate-700 mb-1">الاسم الظاهر</label>' +
+          '<input id="edit-display-name" value="' +
+          escapeHtml(user.displayName) +
+          '" required class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500" />' +
+          '</div>' +
+          '<div class="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200">' +
+          'سيتم تحديث اسمك فوراً في جميع الدردشات والشهادات وسجلات المدرسة.' +
+          '</div>' +
+          '<div class="flex justify-end gap-2">' +
+          '<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700">إلغاء</button>' +
+          '<button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">حفظ التغييرات</button>' +
+          '</div>' +
+          '</form>'
+      );
+    }
+
+    function saveProfileName(e) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      const newName = (document.getElementById('edit-display-name')?.value || '').trim();
+      if (!user || !newName) return;
+      user.displayName = newName;
+      saveDB();
+      closeModal();
+      showToast('تم تحديث الاسم الظاهر بنجاح');
+      render();
+    }
+
+    /***************************************************************************
+     * 5. نظام المهام (مقالي + اختيار من متعدد) والتصحيح
+     ***************************************************************************/
+    function openAddTaskModal() {
+      const user = getCurrentUser();
+      if (!user || user.role !== 'teacher') return;
+      ui.draftTaskImage = '';
+      openModal(
+        'إضافة مهمة / واجب جديد',
+        '<form onsubmit="addTask(event)" class="space-y-4">' +
+          '<div class="grid grid-cols-2 gap-2">' +
+          '<label class="flex items-center gap-2 p-3 rounded-xl border border-slate-200 cursor-pointer bg-slate-50">' +
+          '<input type="radio" name="task-type" value="essay" checked onchange="toggleTaskTypeFields(this.value)" />' +
+          '<span class="text-xs font-bold">مهمة مقالية (يتطلب تصحيح)</span>' +
+          '</label>' +
+          '<label class="flex items-center gap-2 p-3 rounded-xl border border-slate-200 cursor-pointer bg-slate-50">' +
+          '<input type="radio" name="task-type" value="mcq" onchange="toggleTaskTypeFields(this.value)" />' +
+          '<span class="text-xs font-bold">اختيار من متعدد (تصحيح تلقائي)</span>' +
+          '</label>' +
+          '</div>' +
+          '<div><label class="block text-xs font-bold mb-1">عنوان المهمة</label>' +
+          '<input id="task-title" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" placeholder="مثال: حل ورقة عمل الدرس الثاني" /></div>' +
+          '<div><label class="block text-xs font-bold mb-1">وصف / تعليمات المهمة</label>' +
+          '<textarea id="task-desc" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea></div>' +
+          '<div id="mcq-fields" class="hidden space-y-2 bg-blue-50/70 p-3 rounded-xl border border-blue-200">' +
+          '<label class="block text-xs font-bold text-blue-900">نص السؤال</label>' +
+          '<input id="task-question" class="w-full rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm" placeholder="اكتب السؤال هنا..." />' +
+          '<div class="grid grid-cols-2 gap-2">' +
+          '<input id="task-opt-0" class="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs" placeholder="الخيار 1" />' +
+          '<input id="task-opt-1" class="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs" placeholder="الخيار 2" />' +
+          '<input id="task-opt-2" class="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs" placeholder="الخيار 3" />' +
+          '<input id="task-opt-3" class="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs" placeholder="الخيار 4" />' +
+          '</div>' +
+          '<label class="block text-xs font-bold text-blue-900 mt-2">الإجابة الصحيحة</label>' +
+          '<select id="task-correct-opt" class="w-full rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs">' +
+          '<option value="0">الخيار 1</option><option value="1">الخيار 2</option><option value="2">الخيار 3</option><option value="3">الخيار 4</option>' +
+          '</select>' +
+          '</div>' +
+          '<div class="grid grid-cols-3 gap-2">' +
+          '<div><label class="block text-xs font-bold mb-1">آخر موعد</label><input id="task-due" type="date" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs" /></div>' +
+          '<div><label class="block text-xs font-bold mb-1">الدرجة العظمى</label><input id="task-score" type="number" value="10" min="1" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs" /></div>' +
+          '<div><label class="block text-xs font-bold mb-1">نقاط المكافأة</label><input id="task-points" type="number" value="10" min="1" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs" /></div>' +
+          '</div>' +
+          '<div class="space-y-2">' +
+          '<label class="block text-xs font-bold">إرفاق صورة (اختياري)</label>' +
+          '<div class="flex gap-2">' +
+          '<input id="task-img-url" type="url" placeholder="رابط صورة" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs" />' +
+          '<label class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold cursor-pointer">' +
+          '<i class="fa-solid fa-image ml-1"></i>رفع' +
+          '<input type="file" accept="image/*" class="hidden" onchange="handleImageFileUpload(this, \'draftTaskImage\', \'task-img-preview\', \'task-img-url\')" />' +
+          '</label>' +
+          '</div>' +
+          '<div id="task-img-preview"></div>' +
+          '</div>' +
+          '<div class="flex justify-end gap-2 pt-2">' +
+          '<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>' +
+          '<button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">نشر المهمة</button>' +
+          '</div>' +
+          '</form>'
+      );
+    }
+
+    function toggleTaskTypeFields(type) {
+      const box = document.getElementById('mcq-fields');
+      if (box) box.classList.toggle('hidden', type !== 'mcq');
+    }
+
+    function addTask(e) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      if (!user || user.role !== 'teacher') return;
+
+      const type = document.querySelector('input[name="task-type"]:checked')?.value || 'essay';
+      const title = (document.getElementById('task-title')?.value || '').trim();
+      const description = (document.getElementById('task-desc')?.value || '').trim();
+      const dueDate = document.getElementById('task-due')?.value || '';
+      const maxScore = Math.max(1, Number(document.getElementById('task-score')?.value) || 10);
+      const pointsReward = Math.max(1, Number(document.getElementById('task-points')?.value) || 10);
+      const imageUrl = resolveDraftImage('draftTaskImage', 'task-img-url');
+      if (!title) return;
+
+      const task = {
+        id: uid('task'),
+        schoolCode: user.schoolCode,
+        subjectId: user.subjectId,
+        teacherId: user.id,
+        type,
+        title,
+        description,
+        imageUrl,
+        dueDate,
+        maxScore,
+        pointsReward,
+        createdAt: Date.now(),
+      };
+
+      if (type === 'mcq') {
+        task.questionText = (document.getElementById('task-question')?.value || title).trim();
+        task.options = [0, 1, 2, 3].map((i) => (document.getElementById('task-opt-' + i)?.value || 'خيار ' + (i + 1)).trim());
+        task.correctOptionIndex = Number(document.getElementById('task-correct-opt')?.value) || 0;
+      }
+
+      db.tasks.unshift(task);
+      ui.draftTaskImage = '';
+      saveDB();
+      closeModal();
+      showToast('تم إضافة المهمة بنجاح (+' + pointsReward + ' نقطة)');
+      render();
+    }
+
+    function deleteTask(taskId) {
+      db.tasks = db.tasks.filter((t) => t.id !== taskId);
+      saveDB();
+      showToast('تم حذف المهمة');
+      render();
+    }
+
+    function submitStudentTask(e, taskId) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      const task = db.tasks.find((t) => t.id === taskId);
+      if (!user || !task) return;
+
+      const already = db.submissions.find((s) => s.taskId === taskId && s.studentId === user.id);
+      if (already) {
+        showToast('لقد قمت بتسليم هذه المهمة مسبقاً', 'warning');
+        return;
+      }
+
+      const sub = {
+        id: uid('sub'),
+        schoolCode: user.schoolCode,
+        taskId,
+        studentId: user.id,
+        answerText: '',
+        imageUrl: '',
+        selectedOptionIndex: null,
+        status: 'pending',
+        score: null,
+        teacherNote: '',
+        pointsAwarded: false,
+        submittedAt: Date.now(),
+      };
+
+      if (task.type === 'mcq') {
+        const selected = document.querySelector('input[name="mcq-' + taskId + '"]:checked');
+        if (!selected) {
+          showToast('يرجى اختيار إجابة أولاً', 'error');
+          return;
+        }
+        const idx = Number(selected.value);
+        sub.selectedOptionIndex = idx;
+        const isCorrect = idx === task.correctOptionIndex;
+        sub.status = isCorrect ? 'approved' : 'incorrect';
+        sub.score = isCorrect ? task.maxScore : 0;
+        sub.teacherNote = isCorrect ? 'إجابة صحيحة! أحسنت.' : 'إجابة غير صحيحة، حاول مراجعة الدرس.';
+        if (isCorrect) {
+          sub.pointsAwarded = true;
+          user.points = (user.points || 0) + task.pointsReward;
+          db.pointLogs.unshift({
+            id: uid('pl'),
+            schoolCode: user.schoolCode,
+            studentId: user.id,
+            actorId: 'system',
+            actorName: 'النظام التلقائي',
+            actorRole: 'system',
+            delta: task.pointsReward,
+            reason: 'إجابة صحيحة في مهمة: ' + task.title,
+            createdAt: Date.now(),
+          });
+          showToast('إجابة صحيحة! حصلت على +' + task.pointsReward + ' نقطة');
+        } else {
+          showToast('تم التسليم، الإجابة غير صحيحة هذه المرة', 'warning');
+        }
+      } else {
+        sub.answerText = (document.getElementById('sub-text-' + taskId)?.value || '').trim();
+        sub.imageUrl = resolveDraftImage('draftSubmissionImage', 'sub-img-' + taskId);
+        if (!sub.answerText && !sub.imageUrl) {
+          showToast('يرجى كتابة الإجابة أو إرفاق صورة للحل', 'error');
+          return;
+        }
+        ui.draftSubmissionImage = '';
+        showToast('تم تسليم الحل! بانتظار تصحيح المعلم لمنح النقاط.');
+      }
+
+      db.submissions.unshift(sub);
+      saveDB();
+      render();
+    }
+
+    function gradeEssaySubmission(subId, approved) {
+      const user = getCurrentUser();
+      const sub = db.submissions.find((s) => s.id === subId);
+      if (!user || !sub) return;
+      const task = db.tasks.find((t) => t.id === sub.taskId);
+      const student = getUserById(sub.studentId);
+      const note = (document.getElementById('grade-note-' + subId)?.value || '').trim();
+
+      sub.status = approved ? 'approved' : 'needs_revision';
+      sub.teacherNote = note || (approved ? 'ممتاز، تم اعتماد الحل.' : 'يرجى إعادة المراجعة.');
+      if (approved && task && student && !sub.pointsAwarded) {
+        sub.pointsAwarded = true;
+        sub.score = task.maxScore;
+        student.points = (student.points || 0) + task.pointsReward;
+        db.pointLogs.unshift({
+          id: uid('pl'),
+          schoolCode: user.schoolCode,
+          studentId: student.id,
+          actorId: user.id,
+          actorName: user.displayName,
+          actorRole: user.role,
+          delta: task.pointsReward,
+          reason: 'اعتماد مهمة مقالية: ' + task.title,
+          createdAt: Date.now(),
+        });
+      }
+      saveDB();
+      showToast(approved ? 'تم اعتماد الحل ومنح النقاط للطالب' : 'تم إرسال ملاحظة المراجعة');
+      render();
+    }
+
+    /***************************************************************************
+     * 6. نظام النقاط والكتب والدرجات والدردشة
+     ***************************************************************************/
+    function applyPoints(e, allowNegative) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      if (!user) return;
+      const studentId = document.getElementById('points-student-select')?.value;
+      const amount = Math.abs(Number(document.getElementById('points-amount')?.value) || 0);
+      const action = allowNegative ? (document.getElementById('points-action')?.value || 'add') : 'add';
+      const reason = (document.getElementById('points-reason')?.value || '').trim() || 'مبادرة مدرسية';
+
+      const student = getUserById(studentId);
+      if (!student || amount <= 0) {
+        showToast('يرجى اختيار الطالب وإدخال عدد نقاط صحيح', 'error');
+        return;
+      }
+
+      const delta = action === 'deduct' ? -amount : amount;
+      student.points = Math.max(0, (student.points || 0) + delta);
+      db.pointLogs.unshift({
+        id: uid('pl'),
+        schoolCode: user.schoolCode,
+        studentId: student.id,
+        actorId: user.id,
+        actorName: user.displayName,
+        actorRole: user.role,
+        delta,
+        reason,
+        createdAt: Date.now(),
+      });
+      saveDB();
+      showToast(delta > 0 ? 'تمت إضافة +' + amount + ' نقطة للطالب' : 'تم خصم ' + amount + ' نقطة من الطالب');
+      render();
+    }
+
+    function openAddBookModal() {
+      const user = getCurrentUser();
+      if (!user || user.role === 'student') return;
+      const subjectField =
+        user.role === 'teacher'
+          ? '<input type="hidden" id="book-subject" value="' +
+            escapeHtml(user.subjectId) +
+            '" /><div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs font-bold text-blue-900">المادة: ' +
+            escapeHtml(getSubjectById(user.subjectId).name) +
+            ' (خاصة بمادتك فقط)</div>'
+          : '<select id="book-subject" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">' +
+            SUBJECTS.map((s) => '<option value="' + s.id + '">' + escapeHtml(s.name) + '</option>').join('') +
+            '</select>';
+
+      openModal(
+        'إضافة كتاب مدرسي للمكتبة',
+        '<form onsubmit="addBook(event)" class="space-y-3">' +
+          subjectField +
+          '<input id="book-title" required placeholder="عنوان الكتاب" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+          '<input id="book-author" placeholder="المؤلف / الجهة (مثال: وزارة التربية والتعليم)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+          '<input id="book-url" type="url" placeholder="رابط الكتاب (PDF أو موقع)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+          '<textarea id="book-desc" rows="2" placeholder="وصف مختصر لمحتوى الكتاب" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>' +
+          '<div class="flex justify-end gap-2">' +
+          '<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">إلغاء</button>' +
+          '<button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">حفظ الكتاب</button>' +
+          '</div></form>'
+      );
+    }
+
+    function addBook(e) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      if (!user) return;
+      const subjectId = user.role === 'teacher' ? user.subjectId : document.getElementById('book-subject')?.value || 'math';
+      const title = (document.getElementById('book-title')?.value || '').trim();
+      const author = (document.getElementById('book-author')?.value || 'وزارة التربية والتعليم').trim();
+      const url = (document.getElementById('book-url')?.value || '#').trim();
+      const description = (document.getElementById('book-desc')?.value || '').trim();
+      if (!title) return;
+      db.books.unshift({
+        id: uid('bk'),
+        schoolCode: user.schoolCode,
+        subjectId,
+        title,
+        author,
+        url,
+        description,
+        addedBy: user.id,
+        createdAt: Date.now(),
+      });
+      saveDB();
+      closeModal();
+      showToast('تمت إضافة الكتاب إلى المكتبة');
+      render();
+    }
+
+    function deleteBook(bookId) {
+      db.books = db.books.filter((b) => b.id !== bookId);
+      saveDB();
+      showToast('تم حذف الكتاب');
+      render();
+    }
+
+    function addAnnouncement(e, scope) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      if (!user) return;
+      const title = (document.getElementById('ann-title')?.value || '').trim();
+      const body = (document.getElementById('ann-body')?.value || '').trim();
+      const date = document.getElementById('ann-date')?.value || '';
+      if (!title || !body) return;
+      db.announcements.unshift({
+        id: uid('ann'),
+        schoolCode: user.schoolCode,
+        scope,
+        subjectId: scope === 'subject' ? user.subjectId : null,
+        authorId: user.id,
+        authorName: user.displayName,
+        title,
+        body,
+        date,
+        createdAt: Date.now(),
+      });
+      saveDB();
+      showToast('تم نشر الإعلان بنجاح');
+      render();
+    }
+
+    function sendChatMessage(e, subjectId) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      const input = document.getElementById('chat-message-input');
+      const text = (input?.value || '').trim();
+      const imageUrl = resolveDraftImage('draftChatImage', 'chat-img-url');
+      if ((!text && !imageUrl) || !subjectId) return;
+
+      db.messages.push({
+        id: uid('msg'),
+        schoolCode: user.schoolCode,
+        subjectId,
+        senderId: user.id,
+        senderName: user.displayName,
+        senderRole: user.role,
+        text: text || (subjectId === '__school__' ? 'صورة مرفقة في دردشة المدرسة' : 'صورة مرفقة في الحصة'),
+        imageUrl,
+        createdAt: Date.now(),
+      });
+      ui.draftChatImage = '';
+      saveDB();
+      render();
+    }
+
+    function sendSchoolChatMessage(e) {
+      return sendChatMessage(e, '__school__');
+    }
+
+    function scrollChatToBottom() {
+      const box = document.getElementById('chat-messages-box');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+
+    function saveStudentGrade(e) {
+      e.preventDefault();
+      const user = getCurrentUser();
+      if (!user || user.role !== 'teacher') return;
+
+      const studentId = document.getElementById('grade-student-select')?.value;
+      const scoreVal = Number(document.getElementById('grade-score-input')?.value);
+      const maxVal = Math.max(1, Number(document.getElementById('grade-max-input')?.value) || 100);
+      const note = (document.getElementById('grade-note-input')?.value || '').trim();
+      if (!studentId || Number.isNaN(scoreVal)) return;
+
+      const clampedScore = Math.max(0, Math.min(maxVal, scoreVal));
+      const existingIndex = db.grades.findIndex(
+        (g) => g.schoolCode === user.schoolCode && g.studentId === studentId && g.subjectId === user.subjectId
+      );
+
+      const gradeRecord = {
+        id: existingIndex >= 0 ? db.grades[existingIndex].id : uid('grd'),
+        schoolCode: user.schoolCode,
+        studentId,
+        subjectId: user.subjectId,
+        teacherId: user.id,
+        score: clampedScore,
+        maxScore: maxVal,
+        note,
+        updatedAt: Date.now(),
+      };
+
+      if (existingIndex >= 0) db.grades[existingIndex] = gradeRecord;
+      else db.grades.push(gradeRecord);
+
+      saveDB();
+      showToast('تم حفظ درجة الطالب بنجاح.');
+      render();
+    }
+
+    /***************************************************************************
+     * 7. محرك الشهادة الذكية (AI)
+     ***************************************************************************/
+    function getPctAppreciation(pct) {
+      if (pct >= 90) return 'ممتاز';
+      if (pct >= 80) return 'جيد جداً';
+      if (pct >= 70) return 'جيد';
+      if (pct >= 60) return 'مقبول';
+      return 'يحتاج إلى دعم';
+    }
+
+    function buildAICertificateData(student) {
+      const grades = db.grades.filter((g) => g.schoolCode === student.schoolCode && g.studentId === student.id);
+      const totalPct = grades.length
+        ? Math.round(grades.reduce((sum, g) => sum + (g.score / g.maxScore) * 100, 0) / grades.length)
+        : 0;
+      const points = student.points || 0;
+      let summary = '';
+      if (!grades.length) {
+        summary = 'لا توجد درجات مرصودة لهذا الطالب حتى الآن. يرجى من المعلمين رصد الدرجات لإصدار التقييم الذكي المتكامل.';
+      } else if (totalPct >= 90) {
+        summary = 'أداء أكاديمي استثنائي ومتميز يعكس التزاماً عالياً واجتهاداً متواصلاً في جميع المواد الدراسية، مع رصيد تحفيزي مميز (' + points + ' نقطة).';
+      } else if (totalPct >= 80) {
+        summary = 'مستوى جيد جداً وإيجابي في أغلب المواد الدراسية. بمزيد من التركيز في المراجعة اليومية يمكن الوصول إلى مرتبة التميز الكامل.';
+      } else {
+        summary = 'مستوى جيد قابل للتطوير السريع. يُنصح بالاستفادة من مكتبة الكتب المدرسية وحل المهام التفاعلية والتواصل المستمر مع المعلمين.';
+      }
+      return {
+        student,
+        grades,
+        averagePct: totalPct,
+        appreciation: grades.length ? getPctAppreciation(totalPct) : 'قيد التقييم',
+        points,
+        summary,
+        issuedAt: new Date().toLocaleDateString('ar-OM'),
+      };
+    }
+
+    /***************************************************************************
+     * 8. التنقل والهيكل الرئيسي
+     ***************************************************************************/
+    function getNavItemsForUser(user) {
+      if (user.role === 'teacher') {
+        return [
+          { id: 'overview', label: 'حصتي ونظرة عامة', icon: 'fa-chalkboard' },
+          { id: 'tasks', label: 'المهام والتصحيح', icon: 'fa-list-check' },
+          { id: 'chat', label: 'دردشة الحصة', icon: 'fa-comments' },
+          { id: 'school_chat', label: 'دردشة المدرسة', icon: 'fa-building-columns' },
+          { id: 'grades', label: 'الدرجات', icon: 'fa-square-poll-vertical' },
+          { id: 'points', label: 'النقاط', icon: 'fa-star' },
+          { id: 'books', label: 'كتب مادتي والمكتبة', icon: 'fa-book' },
+          { id: 'announcements', label: 'إعلانات الحصة', icon: 'fa-bullhorn' },
+          { id: 'certificate', label: 'الشهادات الذكية (AI)', icon: 'fa-certificate' },
+        ];
+      }
+      if (user.role === 'student') {
+        return [
+          { id: 'overview', label: 'مساحتي الدراسية', icon: 'fa-house-user' },
+          { id: 'tasks', label: 'المهام والواجبات', icon: 'fa-clipboard-check' },
+          { id: 'chat', label: 'دردشة الحصص', icon: 'fa-comments' },
+          { id: 'school_chat', label: 'دردشة المدرسة', icon: 'fa-building-columns' },
+          { id: 'books', label: 'الكتب المدرسية', icon: 'fa-book' },
+          { id: 'certificate', label: 'الشهادة الذكية (AI)', icon: 'fa-certificate' },
+        ];
+      }
+      return [
+        { id: 'overview', label: 'إدارة المدرسة', icon: 'fa-school' },
+        { id: 'directory', label: 'المعلمون والطلاب', icon: 'fa-users' },
+        { id: 'school_chat', label: 'دردشة المدرسة', icon: 'fa-building-columns' },
+        { id: 'points', label: 'النقاط وسجل الحركات', icon: 'fa-coins' },
+        { id: 'books', label: 'مكتبة الكتب المدرسية', icon: 'fa-book' },
+        { id: 'announcements', label: 'الإعلانات والاختبارات', icon: 'fa-calendar-days' },
+        { id: 'certificate', label: 'الشهادات الذكية (AI)', icon: 'fa-certificate' },
+      ];
+    }
+
+    function setTab(tabId) {
+      ui.activeTab = tabId;
+      ui.mobileSidebarOpen = false;
+      render();
+    }
+
+    function renderAuthScreen() {
+      const isLogin = ui.authMode === 'login';
+      return (
+        '<div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900">' +
+        '<div class="w-full max-w-4xl bg-white rounded-3xl shadow-2xl overflow-hidden grid md:grid-cols-12">' +
+        '<div class="md:col-span-5 bg-gradient-to-b from-blue-900 to-indigo-950 text-white p-7 flex flex-col justify-between">' +
+        '<div>' +
+        '<div class="inline-flex items-center gap-2 bg-white/10 px-3 py-1.5 rounded-full text-xs font-bold mb-5">' +
+        '<i class="fa-solid fa-graduation-cap text-amber-300"></i>منصة مُعين التعليمية' +
+        '</div>' +
+        '<h1 class="text-2xl font-black leading-snug mb-3">بيئة تعليمية متكاملة للمدرسة العُمانية</h1>' +
+        '<p class="text-xs text-blue-100 leading-relaxed">حسابات منفصلة للمعلم والطالب والمدير، مهام اختيار من متعدد ومقالية، مكتبة كتب مدرسية، دردشة الحصة والمدرسة، وشهادات ذكية (AI).</p>' +
+        '</div>' +
+        '<div class="mt-6 space-y-2">' +
+        '<div class="text-xs font-bold text-blue-200 mb-2">دخول تجريبي سريع (مدرسة الموالح النموذجية OM-101):</div>' +
+        '<button onclick="quickLogin(\'student@om101.edu\')" class="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center justify-between"><span><i class="fa-solid fa-user-graduate ml-2 text-emerald-300"></i>طالب: أحمد المعمري</span><span class="opacity-70">دخول</span></button>' +
+        '<button onclick="quickLogin(\'teacher@om101.edu\')" class="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center justify-between"><span><i class="fa-solid fa-chalkboard-user ml-2 text-sky-300"></i>معلمة: أ. سارة البلوشية</span><span class="opacity-70">دخول</span></button>' +
+        '<button onclick="quickLogin(\'principal@om101.edu\')" class="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center justify-between"><span><i class="fa-solid fa-school ml-2 text-amber-300"></i>المدير: أ. خالد الحارثي</span><span class="opacity-70">دخول</span></button>' +
+        '</div>' +
+        '</div>' +
+        '<div class="md:col-span-7 p-6 sm:p-8">' +
+        '<div class="flex gap-2 p-1 bg-slate-100 rounded-xl mb-6">' +
+        '<button onclick="ui.authMode=\'login\';render()" class="flex-1 py-2 rounded-lg text-xs font-bold ' +
+        (isLogin ? 'bg-white shadow text-blue-900' : 'text-slate-600') +
+        '">تسجيل الدخول</button>' +
+        '<button onclick="ui.authMode=\'register\';render()" class="flex-1 py-2 rounded-lg text-xs font-bold ' +
+        (!isLogin ? 'bg-white shadow text-blue-900' : 'text-slate-600') +
+        '">إنشاء حساب جديد</button>' +
+        '</div>' +
+        (isLogin
+          ? '<form onsubmit="handleLogin(event)" class="space-y-4">' +
+            '<div><label class="block text-xs font-bold mb-1">البريد الإلكتروني</label><input id="login-email" type="email" required placeholder="student@om101.edu" class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500" /></div>' +
+            '<div><label class="block text-xs font-bold mb-1">كلمة المرور</label><input id="login-password" type="password" required placeholder="123" class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500" /></div>' +
+            '<button type="submit" class="w-full py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold shadow">دخول إلى المنصة</button>' +
+            '</form>'
+          : '<form onsubmit="handleRegister(event)" class="space-y-3">' +
+            '<div class="grid grid-cols-3 gap-2">' +
+            ['student', 'teacher', 'principal']
+              .map(
+                (r) =>
+                  '<button type="button" onclick="ui.registerRole=\'' +
+                  r +
+                  '\';render()" class="py-2 rounded-xl border text-xs font-bold ' +
+                  (ui.registerRole === r
+                    ? 'bg-blue-50 border-blue-600 text-blue-900'
+                    : 'border-slate-200 text-slate-600') +
+                  '">' +
+                  getRoleLabel(r) +
+                  '</button>'
+              )
+              .join('') +
+            '</div>' +
+            '<input id="reg-name" required placeholder="الاسم الظاهر" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+            '<div class="grid grid-cols-2 gap-2">' +
+            '<input id="reg-email" type="email" required placeholder="البريد الإلكتروني" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+            '<input id="reg-password" type="password" required placeholder="كلمة المرور" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+            '</div>' +
+            '<input id="reg-school-code" required value="OM-101" placeholder="كود المدرسة" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+            (ui.registerRole === 'principal'
+              ? '<input id="reg-school-name" placeholder="اسم المدرسة" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />'
+              : ui.registerRole === 'teacher'
+              ? '<select id="reg-subject" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">' +
+                SUBJECTS.map((s) => '<option value="' + s.id + '">' + escapeHtml(s.name) + '</option>').join('') +
+                '</select>'
+              : '<input id="reg-grade" value="الصف العاشر" placeholder="الصف الدراسي" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+                '<div class="grid grid-cols-2 gap-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200">' +
+                SUBJECTS.map(
+                  (s) =>
+                    '<label class="flex items-center gap-1.5 text-xs"><input type="checkbox" name="reg-subjects" value="' +
+                    s.id +
+                    '" checked />' +
+                    escapeHtml(s.name) +
+                    '</label>'
+                ).join('') +
+                '</div>') +
+            '<button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">إنشاء الحساب والدخول</button>' +
+            '</form>') +
+        '</div></div></div>'
+      );
+    }
+
+    function renderShellLayout(user, navItems, mainContent) {
+      const schoolName = getSchoolName(user.schoolCode);
+      const sidebar =
+        '<aside class="no-print fixed lg:static inset-y-0 right-0 z-40 w-64 bg-slate-900 text-white flex flex-col transition-transform ' +
+        (ui.mobileSidebarOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0') +
+        '">' +
+        '<div class="p-5 border-b border-slate-800">' +
+        '<div class="flex items-center justify-between">' +
+        '<div class="flex items-center gap-2 font-black text-base"><i class="fa-solid fa-graduation-cap text-amber-400"></i>منصة مُعين</div>' +
+        '<button class="lg:hidden text-slate-400" onclick="ui.mobileSidebarOpen=false;render()"><i class="fa-solid fa-xmark"></i></button>' +
+        '</div>' +
+        '<div class="mt-2 text-xs text-slate-400">' +
+        escapeHtml(schoolName) +
+        ' • <span class="font-mono text-amber-300">' +
+        escapeHtml(user.schoolCode) +
+        '</span></div>' +
+        '</div>' +
+        '<nav class="flex-1 p-3 space-y-1 overflow-y-auto">' +
+        navItems
+          .map(
+            (item) =>
+              '<button onclick="setTab(\'' +
+              item.id +
+              '\')" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition ' +
+              (ui.activeTab === item.id ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:bg-slate-800') +
+              '"><i class="fa-solid ' +
+              item.icon +
+              ' w-4 text-center"></i><span>' +
+              escapeHtml(item.label) +
+              '</span></button>'
+          )
+          .join('') +
+        '</nav>' +
+        '<div class="p-3 border-t border-slate-800 space-y-2">' +
+        '<button onclick="openEditProfileModal()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold">' +
+        '<span class="truncate">' +
+        escapeHtml(user.displayName) +
+        '</span><i class="fa-solid fa-pen text-[10px] text-amber-300"></i></button>' +
+        '<button onclick="logout()" class="w-full py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 text-xs font-bold"><i class="fa-solid fa-right-from-bracket ml-1"></i>تسجيل الخروج</button>' +
+        '</div>' +
+        '</aside>';
+
+      return (
+        '<div class="min-h-screen flex">' +
+        (ui.mobileSidebarOpen
+          ? '<div class="fixed inset-0 bg-slate-900/50 z-30 lg:hidden" onclick="ui.mobileSidebarOpen=false;render()"></div>'
+          : '') +
+        sidebar +
+        '<div class="flex-1 flex flex-col min-w-0">' +
+        '<header class="no-print bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between">' +
+        '<div class="flex items-center gap-3">' +
+        '<button onclick="ui.mobileSidebarOpen=true;render()" class="lg:hidden p-2 rounded-xl bg-slate-100 text-slate-700"><i class="fa-solid fa-bars"></i></button>' +
+        '<div>' +
+        '<div class="text-sm font-extrabold text-slate-900">مرحباً، ' +
+        escapeHtml(user.displayName) +
+        '</div>' +
+        '<div class="text-[11px] text-slate-500">' +
+        escapeHtml(getRoleLabel(user.role)) +
+        (user.role === 'teacher' ? ' — ' + escapeHtml(getSubjectById(user.subjectId).name) : '') +
+        '</div>' +
+        '</div>' +
+        '</div>' +
+        (user.role === 'student'
+          ? '<div class="px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-extrabold"><i class="fa-solid fa-star ml-1 text-amber-500"></i>' +
+            (user.points || 0) +
+            ' نقطة</div>'
+          : '') +
+        '</header>' +
+        '<main class="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">' +
+        mainContent +
+        '</main>' +
+        '</div></div>'
+      );
+    }
+
+    function renderAuthenticatedShell(user) {
+      const navItems = getNavItemsForUser(user);
+      if (!navItems.some((item) => item.id === ui.activeTab)) {
+        ui.activeTab = navItems[0]?.id || 'overview';
+      }
+
+      let mainContent = '';
+      if (user.role === 'teacher') {
+        if (ui.activeTab === 'overview') mainContent = renderTeacherOverview(user);
+        else if (ui.activeTab === 'tasks') mainContent = renderTeacherTasksPanel(user);
+        else if (ui.activeTab === 'chat') mainContent = renderSubjectChatPanel(user, user.subjectId, [user.subjectId]);
+        else if (ui.activeTab === 'school_chat') mainContent = renderSchoolChatPanel(user);
+        else if (ui.activeTab === 'grades') mainContent = renderTeacherGradesPanel(user);
+        else if (ui.activeTab === 'points') mainContent = renderTeacherPointsPanel(user);
+        else if (ui.activeTab === 'books') mainContent = renderBooksPanel(user);
+        else if (ui.activeTab === 'announcements') mainContent = renderTeacherAnnouncementsPanel(user);
+        else if (ui.activeTab === 'certificate') mainContent = renderCertificatePanel(user);
+      } else if (user.role === 'student') {
+        const enrolledSubjects = Array.isArray(user.subjects) && user.subjects.length ? user.subjects : ['chemistry'];
+        if (ui.activeTab === 'overview') mainContent = renderStudentOverview(user, enrolledSubjects);
+        else if (ui.activeTab === 'tasks') mainContent = renderStudentTasksPanel(user, enrolledSubjects);
+        else if (ui.activeTab === 'chat') mainContent = renderSubjectChatPanel(user, ui.selectedChatSubject || enrolledSubjects[0], enrolledSubjects);
+        else if (ui.activeTab === 'school_chat') mainContent = renderSchoolChatPanel(user);
+        else if (ui.activeTab === 'books') mainContent = renderBooksPanel(user);
+        else if (ui.activeTab === 'certificate') mainContent = renderCertificatePanel(user, user.id);
+      } else {
+        if (ui.activeTab === 'overview') mainContent = renderPrincipalOverview(user);
+        else if (ui.activeTab === 'directory') mainContent = renderPrincipalDirectoryPanel(user);
+        else if (ui.activeTab === 'school_chat') mainContent = renderSchoolChatPanel(user);
+        else if (ui.activeTab === 'points') mainContent = renderPrincipalPointsPanel(user);
+        else if (ui.activeTab === 'books') mainContent = renderBooksPanel(user);
+        else if (ui.activeTab === 'announcements') mainContent = renderPrincipalAnnouncementsPanel(user);
+        else if (ui.activeTab === 'certificate') mainContent = renderCertificatePanel(user);
+      }
+
+      return renderShellLayout(user, navItems, mainContent);
+    }
+
+    /***************************************************************************
+     * 9. واجهات المعلم
+     ***************************************************************************/
+    function renderTeacherOverview(user) {
+      const subject = getSubjectById(user.subjectId);
+      const myTasks = db.tasks.filter((t) => t.schoolCode === user.schoolCode && t.subjectId === user.subjectId);
+      const students = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'student');
+      const myBooks = db.books.filter((b) => b.schoolCode === user.schoolCode && b.subjectId === user.subjectId);
+      const pendingSubs = db.submissions.filter(
+        (s) => s.status === 'pending' && myTasks.some((t) => t.id === s.taskId)
+      );
+      return (
+        '<div class="space-y-6">' +
+        '<div class="bg-gradient-to-l from-blue-900 to-indigo-900 text-white p-6 rounded-3xl shadow flex flex-wrap items-center justify-between gap-4">' +
+        '<div><div class="text-xs text-blue-200 mb-1">لوحة المعلم • ' +
+        escapeHtml(subject.name) +
+        '</div><h1 class="text-2xl font-black">أهلاً بك، ' +
+        escapeHtml(user.displayName) +
+        '</h1></div>' +
+        '<button onclick="openAddTaskModal()" class="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-black"><i class="fa-solid fa-plus ml-1"></i>إضافة مهمة جديدة</button>' +
+        '</div>' +
+        '<div class="grid grid-cols-2 lg:grid-cols-4 gap-4">' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">مهام مادتي</div><div class="text-2xl font-black mt-1">' +
+        myTasks.length +
+        '</div></div>' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">بانتظار التصحيح</div><div class="text-2xl font-black text-amber-600 mt-1">' +
+        pendingSubs.length +
+        '</div></div>' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">طلاب المدرسة</div><div class="text-2xl font-black text-blue-700 mt-1">' +
+        students.length +
+        '</div></div>' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">كتب مادتي</div><div class="text-2xl font-black text-emerald-600 mt-1">' +
+        myBooks.length +
+        '</div></div>' +
+        '</div>' +
+        '</div>'
+      );
+    }
+
+    function renderTeacherTasksPanel(user) {
+      const myTasks = db.tasks.filter((t) => t.schoolCode === user.schoolCode && t.subjectId === user.subjectId);
+      return (
+        '<div class="space-y-5">' +
+        '<div class="flex items-center justify-between"><h1 class="text-xl font-extrabold">المهام والتصحيح</h1>' +
+        '<button onclick="openAddTaskModal()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"><i class="fa-solid fa-plus ml-1"></i>مهمة جديدة</button></div>' +
+        myTasks
+          .map((t) => {
+            const subs = db.submissions.filter((s) => s.taskId === t.id);
+            return (
+              '<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">' +
+              '<div class="flex flex-wrap items-start justify-between gap-2">' +
+              '<div>' +
+              '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ' +
+              (t.type === 'mcq' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700') +
+              '">' +
+              (t.type === 'mcq' ? 'اختيار من متعدد' : 'مهمة مقالية') +
+              '</span>' +
+              '<h3 class="font-extrabold text-base mt-1">' +
+              escapeHtml(t.title) +
+              '</h3>' +
+              '<p class="text-xs text-slate-600">' +
+              escapeHtml(t.description) +
+              '</p>' +
+              renderAttachedImage(t.imageUrl, true) +
+              '</div>' +
+              '<button onclick="deleteTask(\'' +
+              t.id +
+              '\')" class="text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-lg text-xs font-bold">حذف</button>' +
+              '</div>' +
+              '<div class="border-t border-slate-100 pt-3 space-y-2">' +
+              '<div class="text-xs font-bold text-slate-500">التسليمات (' +
+              subs.length +
+              ')</div>' +
+              (subs.length === 0
+                ? '<div class="text-xs text-slate-400">لا توجد تسليمات بعد.</div>'
+                : subs
+                    .map((s) => {
+                      const st = getUserById(s.studentId);
+                      return (
+                        '<div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">' +
+                        '<div class="flex justify-between text-xs font-bold"><span>' +
+                        escapeHtml(st ? st.displayName : 'طالب') +
+                        '</span><span class="' +
+                        (s.status === 'approved' ? 'text-emerald-600' : 'text-amber-600') +
+                        '">' +
+                        (s.status === 'approved' ? 'معتمد' : s.status === 'pending' ? 'بانتظار التصحيح' : 'مراجعة') +
+                        '</span></div>' +
+                        (s.answerText ? '<p class="text-xs text-slate-700">' + escapeHtml(s.answerText) + '</p>' : '') +
+                        renderAttachedImage(s.imageUrl, true) +
+                        (t.type === 'essay' && s.status === 'pending'
+                          ? '<div class="flex flex-wrap gap-2 pt-1">' +
+                            '<input id="grade-note-' +
+                            s.id +
+                            '" placeholder="ملاحظة للطالب..." class="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-xs" />' +
+                            '<button onclick="gradeEssaySubmission(\'' +
+                            s.id +
+                            '\', true)" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">اعتماد ومنح +' +
+                            t.pointsReward +
+                            ' نقطة</button>' +
+                            '<button onclick="gradeEssaySubmission(\'' +
+                            s.id +
+                            '\', false)" class="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold">طلب تعديل</button>' +
+                            '</div>'
+                          : '') +
+                        '</div>'
+                      );
+                    })
+                    .join('')) +
+              '</div></div>'
+            );
+          })
+          .join('') +
+        '</div>'
+      );
+    }
+
+    function renderTeacherGradesPanel(user) {
+      const students = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'student');
+      const subject = getSubjectById(user.subjectId);
+      return (
+        '<div class="space-y-5">' +
+        '<h1 class="text-xl font-extrabold">رصد درجات مادة ' +
+        escapeHtml(subject.name) +
+        '</h1>' +
+        '<form onsubmit="saveStudentGrade(event)" class="bg-white p-5 rounded-2xl border border-slate-200 grid sm:grid-cols-4 gap-3 items-end">' +
+        '<div><label class="block text-xs font-bold mb-1">الطالب</label><select id="grade-student-select" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">' +
+        students.map((s) => '<option value="' + s.id + '">' + escapeHtml(s.displayName) + '</option>').join('') +
+        '</select></div>' +
+        '<div><label class="block text-xs font-bold mb-1">الدرجة</label><input id="grade-score-input" type="number" min="0" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="block text-xs font-bold mb-1">من</label><input id="grade-max-input" type="number" value="100" min="1" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '<div><button type="submit" class="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">حفظ الدرجة</button></div>' +
+        '<div class="sm:col-span-4"><input id="grade-note-input" placeholder="ملاحظة تقييمية للطالب (تظهر في الشهادة الذكية)..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '</form>' +
+        '<div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto"><table class="w-full text-right text-xs">' +
+        '<thead class="bg-slate-50 border-b border-slate-200"><tr><th class="p-3">الطالب</th><th class="p-3">الدرجة</th><th class="p-3">الملاحظة</th></tr></thead>' +
+        '<tbody>' +
+        students
+          .map((s) => {
+            const g = db.grades.find((gr) => gr.studentId === s.id && gr.subjectId === user.subjectId);
+            return (
+              '<tr class="border-b border-slate-100"><td class="p-3 font-bold">' +
+              escapeHtml(s.displayName) +
+              '</td><td class="p-3">' +
+              (g ? g.score + ' / ' + g.maxScore : 'لم ترصد') +
+              '</td><td class="p-3 text-slate-500">' +
+              escapeHtml(g ? g.note : '-') +
+              '</td></tr>'
+            );
+          })
+          .join('') +
+        '</tbody></table></div></div>'
+      );
+    }
+
+    function renderTeacherPointsPanel(user) {
+      const students = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'student');
+      const logs = db.pointLogs.filter((l) => l.schoolCode === user.schoolCode);
+      return (
+        '<div class="space-y-5">' +
+        '<h1 class="text-xl font-extrabold">تحفيز الطلاب وإضافة النقاط (صلاحية إضافة فقط للمعلم)</h1>' +
+        '<form onsubmit="applyPoints(event, false)" class="bg-white p-5 rounded-2xl border border-slate-200 grid sm:grid-cols-4 gap-3 items-end">' +
+        '<div><label class="block text-xs font-bold mb-1">الطالب</label><select id="points-student-select" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">' +
+        students.map((s) => '<option value="' + s.id + '">' + escapeHtml(s.displayName) + ' (' + (s.points || 0) + ' ن)</option>').join('') +
+        '</select></div>' +
+        '<div><label class="block text-xs font-bold mb-1">عدد النقاط</label><input id="points-amount" type="number" value="10" min="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="block text-xs font-bold mb-1">السبب</label><input id="points-reason" placeholder="مشاركة متميزة" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '<button type="submit" class="py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"><i class="fa-solid fa-plus ml-1"></i>إضافة نقاط</button>' +
+        '</form>' +
+        '<div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">' +
+        '<h3 class="text-sm font-extrabold">سجل النقاط</h3>' +
+        logs
+          .slice(0, 15)
+          .map((l) => {
+            const st = getUserById(l.studentId);
+            return (
+              '<div class="flex justify-between items-center text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">' +
+              '<div><span class="font-bold">' +
+              escapeHtml(st ? st.displayName : 'طالب') +
+              '</span> — ' +
+              escapeHtml(l.reason) +
+              '</div>' +
+              '<span class="font-black ' +
+              (l.delta >= 0 ? 'text-emerald-600' : 'text-rose-600') +
+              '">' +
+              (l.delta >= 0 ? '+' : '') +
+              l.delta +
+              '</span></div>'
+            );
+          })
+          .join('') +
+        '</div></div>'
+      );
+    }
+
+    function renderTeacherAnnouncementsPanel(user) {
+      const anns = db.announcements.filter((a) => a.schoolCode === user.schoolCode && a.subjectId === user.subjectId);
+      return (
+        '<div class="space-y-5">' +
+        '<h1 class="text-xl font-extrabold">إعلانات الحصة</h1>' +
+        '<form onsubmit="addAnnouncement(event, \'subject\')" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">' +
+        '<input id="ann-title" required placeholder="عنوان الإعلان" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+        '<textarea id="ann-body" rows="2" required placeholder="نص الإعلان للطلاب..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>' +
+        '<div class="flex gap-2"><input id="ann-date" type="date" class="rounded-xl border border-slate-300 px-3 py-2 text-xs" />' +
+        '<button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">نشر الإعلان</button></div>' +
+        '</form>' +
+        anns
+          .map(
+            (a) =>
+              '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="font-extrabold text-sm">' +
+              escapeHtml(a.title) +
+              '</div><p class="text-xs text-slate-600 mt-1">' +
+              escapeHtml(a.body) +
+              '</p></div>'
+          )
+          .join('') +
+        '</div>'
+      );
+    }
+
+    /***************************************************************************
+     * 10. واجهات الطالب
+     ***************************************************************************/
+    function renderStudentOverview(user, enrolledSubjects) {
+      const myGrades = db.grades.filter((g) => g.schoolCode === user.schoolCode && g.studentId === user.id);
+      const myLogs = db.pointLogs.filter((l) => l.studentId === user.id);
+      const myTasks = db.tasks.filter((t) => t.schoolCode === user.schoolCode && enrolledSubjects.includes(t.subjectId));
+      return (
+        '<div class="space-y-6">' +
+        '<div class="bg-gradient-to-l from-emerald-800 to-teal-900 text-white p-6 rounded-3xl shadow">' +
+        '<div class="text-xs text-emerald-200 mb-1">' +
+        escapeHtml(user.gradeLevel || 'الصف العاشر') +
+        ' • ' +
+        escapeHtml(getSchoolName(user.schoolCode)) +
+        '</div>' +
+        '<h1 class="text-2xl font-black">مرحباً بك، ' +
+        escapeHtml(user.displayName) +
+        '</h1>' +
+        '<p class="text-xs text-emerald-100 mt-1">رصيدك الحالي: <strong>' +
+        (user.points || 0) +
+        ' نقطة</strong> | المهام المتاحة: <strong>' +
+        myTasks.length +
+        '</strong></p>' +
+        '</div>' +
+        '<div class="grid md:grid-cols-2 gap-5">' +
+        '<div class="bg-white p-5 rounded-2xl border border-slate-200"><h3 class="font-extrabold text-sm mb-3">درجاتي المرصودة</h3>' +
+        (myGrades.length === 0
+          ? '<div class="text-xs text-slate-400">لا توجد درجات مرصودة بعد.</div>'
+          : myGrades
+              .map(
+                (g) =>
+                  '<div class="flex justify-between items-center py-2 border-b border-slate-100 text-xs"><span class="font-bold">' +
+                  escapeHtml(getSubjectById(g.subjectId).name) +
+                  '</span><span class="font-black text-blue-700">' +
+                  g.score +
+                  ' / ' +
+                  g.maxScore +
+                  '</span></div>'
+              )
+              .join('')) +
+        '</div>' +
+        '<div class="bg-white p-5 rounded-2xl border border-slate-200"><h3 class="font-extrabold text-sm mb-3">سجل نقاطي</h3>' +
+        (myLogs.length === 0
+          ? '<div class="text-xs text-slate-400">لا توجد حركات نقاط بعد.</div>'
+          : myLogs
+              .slice(0, 6)
+              .map(
+                (l) =>
+                  '<div class="flex justify-between items-center py-2 border-b border-slate-100 text-xs"><span>' +
+                  escapeHtml(l.reason) +
+                  '</span><span class="font-black ' +
+                  (l.delta >= 0 ? 'text-emerald-600' : 'text-rose-600') +
+                  '">' +
+                  (l.delta >= 0 ? '+' : '') +
+                  l.delta +
+                  '</span></div>'
+              )
+              .join('')) +
+        '</div></div></div>'
+      );
+    }
+
+    function renderStudentTasksPanel(user, enrolledSubjects) {
+      const tasks = db.tasks.filter((t) => t.schoolCode === user.schoolCode && enrolledSubjects.includes(t.subjectId));
+      return (
+        '<div class="space-y-4">' +
+        '<h1 class="text-xl font-extrabold">المهام والواجبات</h1>' +
+        tasks
+          .map((t) => {
+            const sub = db.submissions.find((s) => s.taskId === t.id && s.studentId === user.id);
+            const subj = getSubjectById(t.subjectId);
+            return (
+              '<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">' +
+              '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<div><span class="text-[11px] font-bold text-blue-700">' +
+              escapeHtml(subj.name) +
+              '</span> • <span class="text-[11px] text-amber-600 font-bold">+' +
+              t.pointsReward +
+              ' نقطة</span>' +
+              '<h3 class="font-extrabold text-base">' +
+              escapeHtml(t.title) +
+              '</h3></div>' +
+              (sub
+                ? '<span class="px-3 py-1 rounded-full text-xs font-bold ' +
+                  (sub.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700') +
+                  '">' +
+                  (sub.status === 'approved' ? 'تم الاعتماد ✓' : sub.status === 'pending' ? 'بانتظار التصحيح' : 'تم التسليم') +
+                  '</span>'
+                : '') +
+              '</div>' +
+              '<p class="text-xs text-slate-600">' +
+              escapeHtml(t.description) +
+              '</p>' +
+              renderAttachedImage(t.imageUrl, true) +
+              (sub
+                ? '<div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs"><div class="font-bold text-slate-700">ملاحظة المعلم / النظام:</div>' +
+                  escapeHtml(sub.teacherNote || 'تم الاستلام بنجاح') +
+                  '</div>'
+                : t.type === 'mcq'
+                ? '<form onsubmit="submitStudentTask(event, \'' +
+                  t.id +
+                  '\')" class="space-y-2 bg-indigo-50/60 p-4 rounded-xl border border-indigo-100">' +
+                  '<div class="text-xs font-extrabold text-indigo-900">' +
+                  escapeHtml(t.questionText || t.title) +
+                  '</div>' +
+                  (t.options || [])
+                    .map(
+                      (opt, idx) =>
+                        '<label class="flex items-center gap-2 bg-white p-2 rounded-lg border border-indigo-100 text-xs cursor-pointer"><input type="radio" name="mcq-' +
+                        t.id +
+                        '" value="' +
+                        idx +
+                        '" /><span>' +
+                        escapeHtml(opt) +
+                        '</span></label>'
+                    )
+                    .join('') +
+                  '<button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">إرسال الإجابة</button>' +
+                  '</form>'
+                : '<form onsubmit="submitStudentTask(event, \'' +
+                  t.id +
+                  '\')" class="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">' +
+                  '<textarea id="sub-text-' +
+                  t.id +
+                  '" rows="2" placeholder="اكتب إجابتك هنا..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"></textarea>' +
+                  '<div class="flex flex-wrap gap-2">' +
+                  '<input id="sub-img-' +
+                  t.id +
+                  '" type="url" placeholder="رابط صورة للحل (اختياري)" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs" />' +
+                  '<button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تسليم المهمة</button>' +
+                  '</div></form>') +
+              '</div>'
+            );
+          })
+          .join('') +
+        '</div>'
+      );
+    }
+
+    /***************************************************************************
+     * 11. واجهات المدير
+     ***************************************************************************/
+    function renderPrincipalOverview(user) {
+      const teachers = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'teacher');
+      const students = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'student');
+      const books = db.books.filter((b) => b.schoolCode === user.schoolCode);
+      return (
+        '<div class="space-y-6">' +
+        '<div class="bg-gradient-to-l from-slate-900 to-blue-950 text-white p-6 rounded-3xl shadow">' +
+        '<div class="text-xs text-amber-300 mb-1">لوحة إدارة المدرسة • كود الانضمام: ' +
+        escapeHtml(user.schoolCode) +
+        '</div>' +
+        '<h1 class="text-2xl font-black">' +
+        escapeHtml(getSchoolName(user.schoolCode)) +
+        '</h1>' +
+        '</div>' +
+        '<div class="grid grid-cols-3 gap-4">' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">المعلمون</div><div class="text-2xl font-black mt-1">' +
+        teachers.length +
+        '</div></div>' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">الطلاب</div><div class="text-2xl font-black text-blue-700 mt-1">' +
+        students.length +
+        '</div></div>' +
+        '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="text-xs text-slate-500">الكتب المدرسية</div><div class="text-2xl font-black text-emerald-600 mt-1">' +
+        books.length +
+        '</div></div>' +
+        '</div></div>'
+      );
+    }
+
+    function renderPrincipalDirectoryPanel(user) {
+      const members = db.users.filter((u) => u.schoolCode === user.schoolCode);
+      return (
+        '<div class="space-y-4">' +
+        '<h1 class="text-xl font-extrabold">دليل المعلمين والطلاب</h1>' +
+        '<div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto"><table class="w-full text-right text-xs">' +
+        '<thead class="bg-slate-50 border-b border-slate-200"><tr><th class="p-3">الاسم</th><th class="p-3">الصفة</th><th class="p-3">البريد</th><th class="p-3">النقاط</th></tr></thead>' +
+        '<tbody>' +
+        members
+          .map(
+            (m) =>
+              '<tr class="border-b border-slate-100"><td class="p-3 font-bold">' +
+              escapeHtml(m.displayName) +
+              '</td><td class="p-3">' +
+              escapeHtml(getRoleLabel(m.role)) +
+              '</td><td class="p-3 font-mono text-slate-500">' +
+              escapeHtml(m.email) +
+              '</td><td class="p-3 font-bold">' +
+              (m.role === 'student' ? m.points || 0 : '-') +
+              '</td></tr>'
+          )
+          .join('') +
+        '</tbody></table></div></div>'
+      );
+    }
+
+    function renderPrincipalPointsPanel(user) {
+      const students = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'student');
+      const logs = db.pointLogs.filter((l) => l.schoolCode === user.schoolCode);
+      return (
+        '<div class="space-y-5">' +
+        '<h1 class="text-xl font-extrabold">إدارة النقاط (إضافة أو خصم للمدير)</h1>' +
+        '<form onsubmit="applyPoints(event, true)" class="bg-white p-5 rounded-2xl border border-slate-200 grid sm:grid-cols-5 gap-3 items-end">' +
+        '<div><label class="block text-xs font-bold mb-1">الطالب</label><select id="points-student-select" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">' +
+        students.map((s) => '<option value="' + s.id + '">' + escapeHtml(s.displayName) + ' (' + (s.points || 0) + ' ن)</option>').join('') +
+        '</select></div>' +
+        '<div><label class="block text-xs font-bold mb-1">الإجراء</label><select id="points-action" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="add">إضافة نقاط (+)</option><option value="deduct">خصم نقاط (-)</option></select></div>' +
+        '<div><label class="block text-xs font-bold mb-1">العدد</label><input id="points-amount" type="number" value="10" min="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="block text-xs font-bold mb-1">السبب</label><input id="points-reason" placeholder="السبب..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" /></div>' +
+        '<button type="submit" class="py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">تنفيذ</button>' +
+        '</form>' +
+        '<div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-2">' +
+        logs
+          .slice(0, 20)
+          .map((l) => {
+            const st = getUserById(l.studentId);
+            return (
+              '<div class="flex justify-between items-center text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">' +
+              '<div><span class="font-bold">' +
+              escapeHtml(st ? st.displayName : 'طالب') +
+              '</span> — ' +
+              escapeHtml(l.reason) +
+              ' <span class="text-slate-400">(' +
+              escapeHtml(l.actorName) +
+              ')</span></div>' +
+              '<span class="font-black ' +
+              (l.delta >= 0 ? 'text-emerald-600' : 'text-rose-600') +
+              '">' +
+              (l.delta >= 0 ? '+' : '') +
+              l.delta +
+              '</span></div>'
+            );
+          })
+          .join('') +
+        '</div></div>'
+      );
+    }
+
+    function renderPrincipalAnnouncementsPanel(user) {
+      const anns = db.announcements.filter((a) => a.schoolCode === user.schoolCode);
+      return (
+        '<div class="space-y-5">' +
+        '<h1 class="text-xl font-extrabold">الإعلانات العامة والاختبارات</h1>' +
+        '<form onsubmit="addAnnouncement(event, \'school\')" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3">' +
+        '<input id="ann-title" required placeholder="عنوان الإعلان" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />' +
+        '<textarea id="ann-body" rows="2" required placeholder="التفاصيل..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>' +
+        '<div class="flex gap-2"><input id="ann-date" type="date" class="rounded-xl border border-slate-300 px-3 py-2 text-xs" />' +
+        '<button type="submit" class="px-5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">نشر للجميع</button></div>' +
+        '</form>' +
+        anns
+          .map(
+            (a) =>
+              '<div class="bg-white p-4 rounded-2xl border border-slate-200"><div class="font-extrabold text-sm">' +
+              escapeHtml(a.title) +
+              '</div><p class="text-xs text-slate-600 mt-1">' +
+              escapeHtml(a.body) +
+              '</p></div>'
+          )
+          .join('') +
+        '</div>'
+      );
+    }
+
+    /***************************************************************************
+     * 12. المكونات المشتركة: دردشة المدرسة + دردشة الحصص + الكتب + الشهادة الذكية
+     ***************************************************************************/
+    function renderSchoolChatPanel(user) {
+      const schoolName = getSchoolName(user.schoolCode);
+      const schoolMessages = db.messages.filter(
+        (m) => m.schoolCode === user.schoolCode && m.subjectId === '__school__'
+      );
+      setTimeout(scrollChatToBottom, 0);
+
+      const messagesHtml =
+        schoolMessages.length === 0
+          ? '<div class="text-center py-10 text-xs text-slate-400">لا توجد رسائل في دردشة المدرسة بعد. ابدأ أول رسالة للجميع!</div>'
+          : schoolMessages
+              .map((m) => {
+                const isMine = m.senderId === user.id;
+                const liveSender = getUserById(m.senderId);
+                const senderName = liveSender ? liveSender.displayName : m.senderName;
+                const bubbleClass = isMine ? 'bg-blue-900 text-white' : 'bg-white border border-slate-200 text-slate-900';
+                const metaClass = isMine ? 'text-blue-200' : 'text-slate-500';
+                return (
+                  '<div class="flex flex-col ' +
+                  (isMine ? 'items-start' : 'items-end') +
+                  '">' +
+                  '<div class="max-w-[88%] sm:max-w-[75%] rounded-2xl px-4 py-3 ' +
+                  bubbleClass +
+                  ' shadow-xs">' +
+                  '<div class="flex items-center justify-between gap-4 text-[11px] mb-1 ' +
+                  metaClass +
+                  '">' +
+                  '<span class="font-bold">' +
+                  escapeHtml(senderName) +
+                  ' • ' +
+                  escapeHtml(getRoleLabel(m.senderRole)) +
+                  '</span><span>' +
+                  formatDateTime(m.createdAt) +
+                  '</span></div>' +
+                  '<p class="text-xs sm:text-sm leading-relaxed whitespace-pre-line">' +
+                  escapeHtml(m.text) +
+                  '</p>' +
+                  renderAttachedImage(m.imageUrl, true) +
+                  '</div></div>'
+                );
+              })
+              .join('');
+
+      return (
+        '<div class="space-y-4">' +
+        '<div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<div><h1 class="text-xl font-extrabold text-slate-900">دردشة المدرسة — ' +
+        escapeHtml(schoolName) +
+        '</h1><p class="text-xs text-slate-500">مساحة تواصل جماعية مفتوحة للجميع (المدير، المعلمون، والطلاب).</p></div>' +
+        '<span class="px-3 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold"><i class="fa-solid fa-users ml-1"></i>متاحة لكل أعضاء المدرسة</span>' +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">' +
+        '<div id="chat-messages-box" class="p-4 sm:p-5 space-y-3 max-h-[55vh] overflow-y-auto bg-slate-50/50">' +
+        messagesHtml +
+        '</div>' +
+        '<form onsubmit="sendSchoolChatMessage(event)" class="p-3 bg-white border-t border-slate-200 space-y-2">' +
+        '<div id="chat-img-preview"></div>' +
+        '<div class="flex flex-wrap items-center gap-2">' +
+        '<input id="chat-message-input" placeholder="اكتب رسالة للجميع في المدرسة..." class="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500" />' +
+        '<input id="chat-img-url" type="url" placeholder="رابط صورة (اختياري)" class="w-40 sm:w-52 rounded-xl border border-slate-300 px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" />' +
+        '<label class="px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-image text-sky-600"></i>' +
+        '<input type="file" accept="image/*" class="hidden" onchange="handleImageFileUpload(this, \'draftChatImage\', \'chat-img-preview\', \'chat-img-url\')" /></label>' +
+        '<button type="submit" class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold"><i class="fa-solid fa-paper-plane ml-1"></i>إرسال للكل</button>' +
+        '</div></form></div></div>'
+      );
+    }
+
+    function renderSubjectChatPanel(user, activeSubjectId, availableSubjectIds) {
+      const currentSubjId = availableSubjectIds.includes(activeSubjectId) ? activeSubjectId : availableSubjectIds[0];
+      const subject = getSubjectById(currentSubjId);
+      const msgs = db.messages.filter((m) => m.schoolCode === user.schoolCode && m.subjectId === currentSubjId);
+      setTimeout(scrollChatToBottom, 0);
+
+      const tabsHtml =
+        availableSubjectIds.length > 1
+          ? '<div class="flex flex-wrap gap-2">' +
+            availableSubjectIds
+              .map(
+                (sid) =>
+                  '<button onclick="ui.selectedChatSubject=\'' +
+                  sid +
+                  '\';render()" class="px-3 py-1.5 rounded-full text-xs font-bold border ' +
+                  (sid === currentSubjId
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-700 border-slate-200') +
+                  '">' +
+                  escapeHtml(getSubjectById(sid).name) +
+                  '</button>'
+              )
+              .join('') +
+            '</div>'
+          : '';
+
+      const messagesHtml =
+        msgs.length === 0
+          ? '<div class="text-center py-10 text-xs text-slate-400">لا توجد رسائل في دردشة حصة ' +
+            escapeHtml(subject.name) +
+            ' بعد.</div>'
+          : msgs
+              .map((m) => {
+                const isMine = m.senderId === user.id;
+                const liveSender = getUserById(m.senderId);
+                const senderName = liveSender ? liveSender.displayName : m.senderName;
+                return (
+                  '<div class="flex flex-col ' +
+                  (isMine ? 'items-start' : 'items-end') +
+                  '">' +
+                  '<div class="max-w-[88%] sm:max-w-[75%] rounded-2xl px-4 py-3 ' +
+                  (isMine ? 'bg-blue-900 text-white' : 'bg-white border border-slate-200 text-slate-900') +
+                  ' shadow-xs">' +
+                  '<div class="flex items-center justify-between gap-4 text-[11px] mb-1 ' +
+                  (isMine ? 'text-blue-200' : 'text-slate-500') +
+                  '"><span class="font-bold">' +
+                  escapeHtml(senderName) +
+                  ' • ' +
+                  escapeHtml(getRoleLabel(m.senderRole)) +
+                  '</span><span>' +
+                  formatDateTime(m.createdAt) +
+                  '</span></div>' +
+                  '<p class="text-xs sm:text-sm leading-relaxed">' +
+                  escapeHtml(m.text) +
+                  '</p>' +
+                  renderAttachedImage(m.imageUrl, true) +
+                  '</div></div>'
+                );
+              })
+              .join('');
+
+      return (
+        '<div class="space-y-4">' +
+        '<div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<h1 class="text-xl font-extrabold text-slate-900">دردشة حصة ' +
+        escapeHtml(subject.name) +
+        '</h1>' +
+        tabsHtml +
+        '</div>' +
+        '<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">' +
+        '<div id="chat-messages-box" class="p-4 sm:p-5 space-y-3 max-h-[55vh] overflow-y-auto bg-slate-50/50">' +
+        messagesHtml +
+        '</div>' +
+        '<form onsubmit="sendChatMessage(event, \'' +
+        currentSubjId +
+        '\')" class="p-3 bg-white border-t border-slate-200 space-y-2">' +
+        '<div id="chat-img-preview"></div>' +
+        '<div class="flex flex-wrap items-center gap-2">' +
+        '<input id="chat-message-input" placeholder="اكتب رسالتك أو سؤالك للحصة..." class="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500" />' +
+        '<input id="chat-img-url" type="url" placeholder="رابط صورة (اختياري)" class="w-40 sm:w-52 rounded-xl border border-slate-300 px-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-blue-500" />' +
+        '<label class="px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-image text-sky-600"></i>' +
+        '<input type="file" accept="image/*" class="hidden" onchange="handleImageFileUpload(this, \'draftChatImage\', \'chat-img-preview\', \'chat-img-url\')" /></label>' +
+        '<button type="submit" class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold"><i class="fa-solid fa-paper-plane ml-1"></i>إرسال</button>' +
+        '</div></form></div></div>'
+      );
+    }
+
+    function renderBooksPanel(user) {
+      let books = db.books.filter((b) => b.schoolCode === user.schoolCode);
+      if (user.role === 'student' && Array.isArray(user.subjects)) {
+        books = books.filter((b) => user.subjects.includes(b.subjectId));
+      }
+      if (ui.selectedBookFilter !== 'all') {
+        books = books.filter((b) => b.subjectId === ui.selectedBookFilter);
+      }
+      return (
+        '<div class="space-y-5">' +
+        '<div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<h1 class="text-xl font-extrabold">مكتبة الكتب المدرسية</h1>' +
+        '<div class="flex gap-2">' +
+        '<select onchange="ui.selectedBookFilter=this.value;render()" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold">' +
+        '<option value="all">كل المواد</option>' +
+        SUBJECTS.map(
+          (s) =>
+            '<option value="' +
+            s.id +
+            '" ' +
+            (ui.selectedBookFilter === s.id ? 'selected' : '') +
+            '>' +
+            escapeHtml(s.name) +
+            '</option>'
+        ).join('') +
+        '</select>' +
+        (user.role !== 'student'
+          ? '<button onclick="openAddBookModal()" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"><i class="fa-solid fa-plus ml-1"></i>إضافة كتاب</button>'
+          : '') +
+        '</div></div>' +
+        '<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">' +
+        books
+          .map((b) => {
+            const subj = getSubjectById(b.subjectId);
+            const authorUser = getUserById(b.addedBy);
+            const canDelete = user.role === 'principal' || (user.role === 'teacher' && b.subjectId === user.subjectId);
+            return (
+              '<div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-3">' +
+              '<div>' +
+              '<span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 text-[10px] font-bold">' +
+              escapeHtml(subj.name) +
+              '</span>' +
+              '<h3 class="font-extrabold text-sm mt-2">' +
+              escapeHtml(b.title) +
+              '</h3>' +
+              '<p class="text-xs text-slate-500 mt-1">' +
+              escapeHtml(b.description || b.author) +
+              '</p>' +
+              '<div class="text-[11px] text-slate-400 mt-2">أُضيف بواسطة: ' +
+              escapeHtml(authorUser ? authorUser.displayName : 'الإدارة') +
+              '</div></div>' +
+              '<div class="flex items-center justify-between pt-2 border-t border-slate-100">' +
+              '<a href="' +
+              escapeHtml(b.url || '#') +
+              '" target="_blank" rel="noopener" class="text-xs font-bold text-blue-600 hover:underline"><i class="fa-solid fa-book-open ml-1"></i>فتح الكتاب</a>' +
+              (canDelete
+                ? '<button onclick="deleteBook(\'' +
+                  b.id +
+                  '\')" class="text-xs font-bold text-rose-600 hover:underline">حذف</button>'
+                : '') +
+              '</div></div>'
+            );
+          })
+          .join('') +
+        '</div></div>'
+      );
+    }
+
+    function renderCertificatePanel(user, fixedStudentId = null) {
+      const students = db.users.filter((u) => u.schoolCode === user.schoolCode && u.role === 'student');
+      const targetId = fixedStudentId || ui.selectedReportStudentId || (students[0] && students[0].id);
+      const student = students.find((s) => s.id === targetId);
+
+      if (!student) {
+        return '<div class="bg-white p-6 rounded-2xl border border-slate-200 text-xs text-slate-500">لا يوجد طلاب في المدرسة لعرض الشهادة.</div>';
+      }
+
+      const cert = buildAICertificateData(student);
+      return (
+        '<div class="space-y-5">' +
+        '<div class="no-print flex flex-wrap items-center justify-between gap-3">' +
+        '<h1 class="text-xl font-extrabold">الشهادة المدرسية الذكية (AI)</h1>' +
+        '<div class="flex gap-2">' +
+        (!fixedStudentId
+          ? '<select onchange="ui.selectedReportStudentId=this.value;render()" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold">' +
+            students
+              .map(
+                (s) =>
+                  '<option value="' +
+                  s.id +
+                  '" ' +
+                  (s.id === student.id ? 'selected' : '') +
+                  '>' +
+                  escapeHtml(s.displayName) +
+                  '</option>'
+              )
+              .join('') +
+            '</select>'
+          : '') +
+        '<button onclick="window.print()" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"><i class="fa-solid fa-print ml-1"></i>طباعة / حفظ PDF</button>' +
+        '</div></div>' +
+        '<div class="print-area bg-white rounded-3xl border-4 border-double border-blue-900 p-6 sm:p-10 shadow-xl space-y-6">' +
+        '<div class="text-center border-b-2 border-slate-200 pb-5">' +
+        '<div class="text-xs font-bold text-slate-500">سلطنة عُمان • وزارة التربية والتعليم</div>' +
+        '<h2 class="text-2xl font-black text-blue-950 mt-1">' +
+        escapeHtml(getSchoolName(student.schoolCode)) +
+        '</h2>' +
+        '<div class="inline-block mt-2 px-4 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold">شهادة تقييم مدرسي ذكية (AI)</div>' +
+        '</div>' +
+        '<div class="grid sm:grid-cols-3 gap-3 text-xs bg-slate-50 p-4 rounded-2xl border border-slate-200">' +
+        '<div><span class="text-slate-500">اسم الطالب:</span> <strong class="text-slate-900">' +
+        escapeHtml(student.displayName) +
+        '</strong></div>' +
+        '<div><span class="text-slate-500">الصف:</span> <strong class="text-slate-900">' +
+        escapeHtml(student.gradeLevel || 'الصف العاشر') +
+        '</strong></div>' +
+        '<div><span class="text-slate-500">رصيد النقاط:</span> <strong class="text-amber-700">' +
+        cert.points +
+        ' نقطة</strong></div>' +
+        '</div>' +
+        '<div class="overflow-x-auto"><table class="w-full text-right text-xs border border-slate-200">' +
+        '<thead class="bg-blue-900 text-white"><tr><th class="p-3">المادة</th><th class="p-3">الدرجة</th><th class="p-3">النسبة</th><th class="p-3">التقدير</th><th class="p-3">ملاحظة المعلم</th></tr></thead>' +
+        '<tbody>' +
+        (cert.grades.length === 0
+          ? '<tr><td colspan="5" class="p-4 text-center text-slate-400">لم تُرصد درجات بعد.</td></tr>'
+          : cert.grades
+              .map((g) => {
+                const pct = Math.round((g.score / g.maxScore) * 100);
+                return (
+                  '<tr class="border-b border-slate-200"><td class="p-3 font-bold">' +
+                  escapeHtml(getSubjectById(g.subjectId).name) +
+                  '</td><td class="p-3">' +
+                  g.score +
+                  ' / ' +
+                  g.maxScore +
+                  '</td><td class="p-3 font-bold">' +
+                  pct +
+                  '%</td><td class="p-3">' +
+                  getPctAppreciation(pct) +
+                  '</td><td class="p-3 text-slate-600">' +
+                  escapeHtml(g.note || '-') +
+                  '</td></tr>'
+                );
+              })
+              .join('')) +
+        '</tbody></table></div>' +
+        '<div class="bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-2">' +
+        '<div class="flex flex-wrap justify-between items-center text-sm font-black text-blue-950">' +
+        '<span>المعدل العام: ' +
+        cert.averagePct +
+        '% (' +
+        cert.appreciation +
+        ')</span>' +
+        '<span class="text-xs font-bold text-blue-700"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i>تقييم الذكاء الاصطناعي</span>' +
+        '</div>' +
+        '<p class="text-xs text-blue-900 leading-relaxed">' +
+        escapeHtml(cert.summary) +
+        '</p>' +
+        '</div>' +
+        '<div class="flex justify-between text-xs text-slate-500 pt-4"><span>تاريخ الإصدار: ' +
+        cert.issuedAt +
+        '</span><span>اعتماد إدارة المدرسة</span></div>' +
+        '</div></div>'
+      );
+    }
+
+    /***************************************************************************
+     * 13. التشغيل الرئيسي
+     ***************************************************************************/
+    function render() {
+      const root = document.getElementById('app');
+      if (!root) return;
+      const user = getCurrentUser();
+      root.innerHTML = user ? renderAuthenticatedShell(user) : renderAuthScreen();
+    }
+
+    function initApp() {
+      try {
+        db = loadDB();
+        window.__MUIN_DB__ = db;
+        render();
+      } catch (err) {
+        console.error('خطأ في تشغيل المنصة:', err);
+        const root = document.getElementById('app');
+        if (root) {
+          root.innerHTML =
+            '<div style="padding:24px;text-align:center;font-family:Cairo,sans-serif">' +
+            '<h2 style="color:#be123c;font-weight:900">حدث خطأ أثناء تشغيل المنصة</h2>' +
+            '<p style="color:#475569;font-size:13px;margin-top:8px">' +
+            escapeHtml(err && err.message ? err.message : String(err)) +
+            '</p></div>';
+        }
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
+      initApp();
+    }
+  </script>
+</body>
+</html>
